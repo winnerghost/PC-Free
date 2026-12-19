@@ -38,6 +38,11 @@ python3 -m http.server 8000
 
 Space pauses, the arrow keys scrub, and you can click the bar to jump. A laptop GPU plays it live.
 
+**Test it with sound:** open `http://localhost:8000/play.html` (add `#vertical` or `#horizontal` to pick a format).
+It plays the film live with its soundtrack (press **Sound**), lets you scrub and switch formats, and shows the
+frame rate. To hold at least 30 fps it lowers the 3D render resolution in steps on slower devices; the titles and UI stay sharp.
+The phone in "Watch live from anywhere" shows a real camera feed of the gate, rendered on every frame.
+
 ## Render it
 
 ```sh

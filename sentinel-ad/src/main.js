@@ -17,8 +17,14 @@ import { Overlay } from './overlay.js';
 
 const CFG = window.SENTINEL_CONFIG;
 const qs = new URLSearchParams(location.search);
-const W = +(qs.get('w') || 1080), H = +(qs.get('h') || 1920);
+// a page can launch the film itself (play.html): its size, render scale, and that it drives the clock
+const LAUNCH = window.SENTINEL_LAUNCH || {};
+const W = +(LAUNCH.w || qs.get('w') || 1080), H = +(LAUNCH.h || qs.get('h') || 1920);
 const RENDER = qs.has('render');
+const EXTERNAL = !!LAUNCH.external;
+// GPU buffers can run below the layout size for live playback (the video render always uses 1)
+let SCALE = RENDER ? 1 : Math.min(1, Math.max(0.3, +(LAUNCH.scale || qs.get('scale') || 1)));
+let RW = Math.round(W * SCALE), RH = Math.round(H * SCALE);
 const MB = +(qs.get('mb') || (RENDER ? 4 : 1));
 const SHUTTER = +(qs.get('shutter') || 0.5);
 const FPS = 60;
@@ -37,7 +43,8 @@ const ui = document.getElementById('ui');
 
 const renderer = new THREE.WebGLRenderer({ antialias: false, preserveDrawingBuffer: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(1);
-renderer.setSize(W, H);
+renderer.setSize(RW, RH, false);
+renderer.domElement.style.width = W + 'px'; renderer.domElement.style.height = H + 'px';
 stage.insertBefore(renderer.domElement, ui);
 renderer.toneMapping = THREE.AgXToneMapping;
 renderer.toneMappingExposure = 1.2;
@@ -73,21 +80,21 @@ const camE = new THREE.PerspectiveCamera(30, W / H, 0.005, 200);
 const eKeys = earthKeys(earth.H, earth.E, earth.N, earth.V);
 
 // ── render targets + accumulation ───────────────────────────────────────
-const rtS = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType });
-const rtA = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, depthBuffer: false });
+const rtS = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType });
+const rtA = new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType, depthBuffer: false });
 const accum = new FullScreenQuad(new THREE.ShaderMaterial({
   uniforms: { tex: { value: null }, w: { value: 1 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader: 'uniform sampler2D tex; uniform float w; varying vec2 vUv; void main(){ gl_FragColor = vec4(texture2D(tex, vUv).rgb * w, 1.0); }',
   blending: THREE.AdditiveBlending, depthTest: false, depthWrite: false, transparent: true,
 }));
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType }));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(RW, RH, { type: THREE.HalfFloatType }));
 composer.addPass(new TexturePass(rtA.texture));
-const bloom = new UnrealBloomPass(new THREE.Vector2(W, H), 0.32, 0.42, 1.15);
+const bloom = new UnrealBloomPass(new THREE.Vector2(RW, RH), 0.32, 0.42, 1.15);
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 const finalPass = new ShaderPass({
-  uniforms: { tDiffuse: { value: null }, res: { value: new THREE.Vector2(W, H) }, seed: { value: 0 }, vig: { value: 0.55 }, grain: { value: 0.022 }, flash: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, res: { value: new THREE.Vector2(RW, RH) }, seed: { value: 0 }, vig: { value: 0.55 }, grain: { value: 0.022 }, flash: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
   fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 res; uniform float seed; uniform float vig; uniform float grain; uniform float flash; varying vec2 vUv;
     float h12(vec2 p){ vec3 p3 = fract(vec3(p.xyx)*0.1031); p3 += dot(p3, p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
@@ -116,9 +123,9 @@ function jitter(k, n) {
 
 function shoot(world, cam, S, tk, jx, jy, first) {
   if (world === home) applyCamera(cam, homeCamera(tk), L);
-  else { applyCamera(cam, earthCamera(eKeys, tk), L, earth.N); earth.setPixelScale(H / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2))); }
+  else { applyCamera(cam, earthCamera(eKeys, tk), L, earth.N); earth.setPixelScale(RH / (2 * Math.tan(THREE.MathUtils.degToRad(cam.fov) / 2))); }
   world.update(S, first, cam);
-  cam.setViewOffset(W, H, jx, jy, W, H);
+  cam.setViewOffset(RW, RH, jx, jy, RW, RH);
   renderer.setRenderTarget(rtS);
   renderer.setClearColor(0x000000, 1);
   renderer.clear();
@@ -193,12 +200,13 @@ function bake(S, pos, tgt, fov, w, h) {
   rt.dispose(); rt8.dispose();
   return c;
 }
+const V3 = (a, b, c) => new THREE.Vector3(a, b, c);
+const lit = (t, o) => Object.assign(state(t), { world: 1, lightPillar: 1, lightWall: 1, lightGate: 1, lightStreet: 1, interior: 1, studio: 0.4, env: 0.25, cone: 0, knockA: 0 }, o);
+const lensOut = LENS.clone().add(V3(0, 0, 0.05));
+const liveAim = V3(0.3, 0.9, 5);
 {
-  const V3 = (a, b, c) => new THREE.Vector3(a, b, c);
-  const lit = (t, o) => Object.assign(state(t), { world: 1, lightPillar: 1, lightWall: 1, lightGate: 1, lightStreet: 1, interior: 1, studio: 0.4, env: 0.25, cone: 0, knockA: 0 }, o);
-  const lensOut = LENS.clone().add(V3(0, 0, 0.05));
-  const liveC = bake(lit(12.5, { walk: 0.52, tod: 21.7 }), lensOut, V3(0.3, 0.9, 5), 78, 360, 740);
-  overlay.setLiveImage(liveC.toDataURL('image/jpeg', 0.92));
+  const liveC = bake(lit(12.5, { walk: 0.52, tod: 21.7 }), lensOut, liveAim, 78, 360, 740);
+  overlay.setLiveImage(liveC);
   const thumbs = [
     bake(lit(12.5, {}), V3(2.3, 1.6, 7.2), V3(2.3, 1.0, 0), 34, 384, 216),
     bake(lit(17.2, { gate: 1 }), V3(3.4, 1.4, 6.0), V3(2.0, 1.0, -1), 38, 384, 216),
@@ -210,8 +218,45 @@ function bake(S, pos, tgt, fov, w, h) {
   earth.setThumbs(thumbs);
 }
 
+// ── the phone's live view: the gate camera, rendered on every frame the phone is on screen ──
+// (the home scene is off screen then, so the camera can reuse it with its own state)
+const LIVE = { w: 360, h: 740, t0: CFG.timing.phone[0] - 0.05, t1: CFG.timing.phone[1] + 0.9 };
+const liveCam = new THREE.PerspectiveCamera(78, LIVE.w / LIVE.h, 0.01, 900);
+liveCam.position.copy(lensOut); liveCam.lookAt(liveAim);
+const liveRT = new THREE.WebGLRenderTarget(LIVE.w, LIVE.h, { type: THREE.HalfFloatType });
+const liveRT8 = new THREE.WebGLRenderTarget(LIVE.w, LIVE.h);
+const liveOut = new OutputPass(); liveOut.setSize(LIVE.w, LIVE.h);
+const livePx = new Uint8Array(LIVE.w * LIVE.h * 4);
+const liveCtx = overlay.liveCanvas.getContext('2d');
+const liveImg = liveCtx.createImageData(LIVE.w, LIVE.h);
+function renderLive(t) {
+  // someone strolls past the gate: in view for about a second around 28.7 s
+  const walk = 0.6 + (t - 28.7) / 3.6;
+  home.update(lit(t, { walk: walk >= 0 && walk <= 1 ? walk : -1, tod: 21.7 }), true);
+  renderer.setRenderTarget(liveRT); renderer.setClearColor(0, 1); renderer.clear();
+  renderer.render(home.scene, liveCam);
+  liveOut.render(renderer, liveRT8, liveRT);
+  renderer.readRenderTargetPixels(liveRT8, 0, 0, LIVE.w, LIVE.h, livePx);
+  const row = LIVE.w * 4;
+  for (let r = 0; r < LIVE.h; r++) liveImg.data.set(livePx.subarray((LIVE.h - 1 - r) * row, (LIVE.h - r) * row), r * row);
+  liveCtx.putImageData(liveImg, 0, 0);
+}
+
+// live playback can lower the GPU resolution to hold its frame rate (layout and text stay sharp)
+function setScale(q) {
+  q = Math.min(1, Math.max(0.3, q));
+  if (RENDER || q === SCALE) return SCALE;
+  SCALE = q; RW = Math.round(W * q); RH = Math.round(H * q);
+  renderer.setSize(RW, RH, false);
+  renderer.domElement.style.width = W + 'px'; renderer.domElement.style.height = H + 'px';
+  rtS.setSize(RW, RH); rtA.setSize(RW, RH); composer.setSize(RW, RH);
+  finalPass.uniforms.res.value.set(RW, RH);
+  return SCALE;
+}
+
 function render(t, frame = 0) {
   t = ((t % T) + T) % T;
+  if (t >= LIVE.t0 && t <= LIVE.t1) renderLive(t);
   renderer.autoClear = false;
   renderer.setRenderTarget(rtA);
   renderer.setClearColor(0x000000, 1);
@@ -233,11 +278,12 @@ function render(t, frame = 0) {
   return true;
 }
 window.__render = render;
-window.__info = { W, H, duration: T };
+window.__setScale = setScale;
+window.__info = { W, H, duration: T, scale: SCALE };
 render(0, 0);
 window.__ready = true;
 
-if (!RENDER) {
+if (!RENDER && !EXTERNAL) {
   document.body.classList.add('preview');
   const fit = () => {
     const s = Math.min((innerWidth * 0.96) / W, (innerHeight - 70) / H);

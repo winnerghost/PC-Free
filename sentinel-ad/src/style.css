@@ -81,12 +81,13 @@ body.preview { background: #050608; height: 100vh; display: flex; flex-direction
 /* live-view phone */
 .phone { position: absolute; visibility: hidden; aspect-ratio: 9 / 18.5; border-radius: 13%/6.3%; background: #050608; box-shadow: 0 0 0 0.35em #1b1d21, 0 0 0 0.45em #34373d, 0 2em 5em rgba(0, 0, 0, 0.6), 0 0 4em rgba(159, 216, 255, 0.12); overflow: hidden; }
 .phone .scr { position: absolute; inset: 0.55em; border-radius: 11%/5.4%; overflow: hidden; background: #000; }
-.phone img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.phone canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .phone .bar { position: absolute; left: 0; right: 0; top: 0; padding: 2.4em 1em 1em; display: flex; justify-content: space-between; align-items: center; background: linear-gradient(180deg, rgba(0, 0, 0, 0.55), transparent); font-family: 'Sentinel Text', sans-serif; font-weight: 600; color: #fff; }
 .phone .livepill { display: inline-flex; align-items: center; gap: 0.4em; font-size: 0.82em; letter-spacing: 0.1em; padding: 0.3em 0.65em; border-radius: 1em; background: rgba(255, 59, 79, 0.92); }
 .phone .livepill i { width: 0.45em; height: 0.45em; border-radius: 50%; background: #fff; }
 .phone .loc { font-size: 0.95em; }
 .phone .foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 1em 1em 1.4em; display: flex; justify-content: space-between; align-items: center; background: linear-gradient(0deg, rgba(0, 0, 0, 0.6), transparent); font-family: 'Sentinel Text', sans-serif; font-weight: 500; color: #cfd8e3; font-size: 0.88em; }
+.phone .ts { font-family: 'Sentinel Mono', monospace; font-weight: 500; font-variant-numeric: tabular-nums; color: #fff; white-space: nowrap; }
 .phone .sig { display: inline-flex; gap: 0.15em; align-items: flex-end; height: 0.9em; }
 .phone .sig i { width: 0.22em; background: #9fd8ff; border-radius: 0.1em; }
 .phone .sig i:nth-child(1) { height: 30%; } .phone .sig i:nth-child(2) { height: 55%; } .phone .sig i:nth-child(3) { height: 78%; } .phone .sig i:nth-child(4) { height: 100%; }

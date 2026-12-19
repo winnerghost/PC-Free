@@ -1,0 +1,213 @@
+<meta charset="utf-8">
+<title>Sentinel live preview</title>
+<meta name="claude:search" content="A live, real-time 3D playback of the Sentinel gate guardian launch teaser, rendered in the browser with its soundtrack. Play, pause, scrub through the 40 second film, switch between vertical 9:16 and horizontal 16:9, and watch the frame rate. A dark cinematic video player for a product ad.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="src/style.css">
+<style>
+:root{color-scheme:dark;--bg:#050608;--panel:#0b0e13;--line:#1d232c;--ink:#e8eef5;--mute:#8b96a8;--ring:#9fd8ff}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);overflow:hidden}
+body{display:flex;flex-direction:column;font:15px/1.4 'Sentinel Text',system-ui,sans-serif}
+#view{position:relative;flex:1;min-height:0;overflow:hidden;background:var(--bg)}
+#stage{position:absolute;left:0;top:0;transform-origin:0 0}
+#boot{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:0 max(5vw,16px);text-align:center;color:var(--mute)}
+#boot b{font:500 22px/1.2 'Sentinel Display',system-ui,sans-serif;color:var(--ink)}
+#boot svg{width:64px;height:64px}
+#boot circle{fill:none;stroke:var(--ring);stroke-width:2.5;stroke-linecap:round;stroke-dasharray:60 200;transform-origin:50% 50%;animation:spin 1.4s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){#boot circle{animation:none;stroke-dasharray:none}}
+#ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;background:var(--panel);border-top:1px solid var(--line);padding-block:8px calc(10px + env(safe-area-inset-bottom,0px));padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px))}
+button,.seg a{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;min-width:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:#121720;color:var(--ink);font:500 14px/1 'Sentinel Text',system-ui,sans-serif;text-decoration:none;cursor:pointer}
+button:focus-visible,.seg a:focus-visible,#track:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+button svg{width:20px;height:20px;flex:none}
+#play{padding:0;width:48px;border-radius:50%;background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#sound[aria-pressed=false]{border-color:var(--ring);color:var(--ring)}
+#track{position:relative;flex:1 1 220px;height:44px;cursor:pointer;touch-action:none}
+#track::before{content:"";position:absolute;left:0;right:0;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:var(--line)}
+#fill{position:absolute;left:0;top:50%;height:4px;margin-top:-2px;border-radius:2px;background:var(--ring)}
+#knob{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--ink)}
+#time,#fps{font:500 13px/1 'Sentinel Mono',ui-monospace,monospace;font-variant-numeric:tabular-nums;color:var(--mute);white-space:nowrap}
+#time{color:var(--ink)}
+.seg{display:inline-flex;gap:4px}
+.seg a[aria-current=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#fps{margin-left:auto}
+@media(max-width:620px){#track{order:-1;flex-basis:100%}#fps{margin-left:0}}
+</style>
+<script type="importmap">
+  { "imports": { "three": "./vendor/three/three.module.js", "three/addons/": "./vendor/three/addons/" } }
+</script>
+
+<div id="view">
+  <div id="stage"><div id="ui"></div></div>
+  <div id="boot" role="status">
+    <svg viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="16"/></svg>
+    <b>Building the 3D scene</b>
+    <span id="bootmsg">Sentinel renders live in your browser, so the first load takes a few seconds.</span>
+  </div>
+</div>
+<div id="ctl">
+  <button id="play" type="button" aria-label="Pause"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg></button>
+  <div id="track" role="slider" tabindex="0" aria-label="Position in the film" aria-valuemin="0" aria-valuemax="40" aria-valuenow="0"><div id="fill"></div><div id="knob"></div></div>
+  <span id="time">00.0 / 40 s</span>
+  <button id="sound" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="wave" d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg><span id="soundtxt">Sound off</span></button>
+  <span class="seg" role="group" aria-label="Format"><a id="fmt-v" href="#vertical">9:16</a><a id="fmt-h" href="#horizontal">16:9</a></span>
+  <span id="fps">&mdash; fps</span>
+</div>
+
+<script src="src/config.js"></script>
+<script src="src/core.js"></script>
+<script src="src/data/land.js"></script>
+<script>
+{
+  const $ = (id) => document.getElementById(id);
+  const T = 40;
+  const view = $('view'), stage = $('stage'), boot = $('boot');
+
+  // ── format: #vertical / #horizontal, else whatever suits the screen ──
+  const fromHash = location.hash === '#horizontal' ? 'h' : location.hash === '#vertical' ? 'v' : null;
+  const fmt = fromHash || (innerWidth > innerHeight * 1.1 ? 'h' : 'v');
+  const W = fmt === 'h' ? 1920 : 1080, H = fmt === 'h' ? 1080 : 1920;
+  $('fmt-v').setAttribute('aria-current', String(fmt === 'v'));
+  $('fmt-h').setAttribute('aria-current', String(fmt === 'h'));
+  addEventListener('hashchange', () => location.reload());
+
+  // ── fit the W×H stage into the view (only once the scene is built: the titles measure their
+  //    letters while it loads, and a scaled stage would give them scaled widths) ──
+  let ready = false;
+  const fit = () => {
+    if (!ready) return;
+    const r = view.getBoundingClientRect();
+    const s = Math.min(r.width / W, r.height / H);
+    stage.style.transform = `translate(${(r.width - W * s) / 2}px,${(r.height - H * s) / 2}px) scale(${s})`;
+  };
+  const viewObserver = new ResizeObserver(fit);
+  viewObserver.observe(view);
+
+  // ── sound: Web Audio, looped gaplessly; while it plays it is the clock ──
+  const A = { ctx: null, gain: null, buf: null, src: null, on: false, t0: 0, loading: false };
+  const lat = () => (A.ctx.outputLatency || A.ctx.baseLatency || 0);
+  const stopSrc = () => { if (A.src) { try { A.src.stop(); } catch (e) {} A.src.disconnect(); A.src = null; } };
+  const audioStart = (at) => {
+    stopSrc();
+    if (!A.on || !A.buf || !playing) return;
+    const s = A.ctx.createBufferSource();
+    s.buffer = A.buf; s.loop = true; s.loopStart = 0; s.loopEnd = Math.min(T, A.buf.duration);
+    s.connect(A.gain); s.start(0, at % s.loopEnd);
+    A.src = s; A.t0 = A.ctx.currentTime - at;
+  };
+  const setSoundUi = (txt) => {
+    $('sound').setAttribute('aria-pressed', String(A.on));
+    $('soundtxt').textContent = txt || (A.on ? 'Sound on' : 'Sound off');
+    $('wave').style.opacity = A.on ? '1' : '0.25';
+  };
+  async function loadSound() {
+    for (const url of ['sound/sentinel.mp4', 'sound/sentinel.mp3']) {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) continue;
+        return await A.ctx.decodeAudioData(await res.arrayBuffer());
+      } catch (e) { /* try the next format */ }
+    }
+    return null;
+  }
+  async function toggleSound() {
+    if (A.loading) return;
+    if (!A.ctx) {
+      try {
+        A.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        A.gain = A.ctx.createGain(); A.gain.connect(A.ctx.destination);
+      } catch (e) { setSoundUi('No sound here'); return; }
+    }
+    if (A.ctx.state === 'suspended') { try { await A.ctx.resume(); } catch (e) {} }
+    if (A.on) { A.on = false; stopSrc(); setSoundUi(); return; }
+    if (!A.buf) {
+      A.loading = true; setSoundUi('Loading sound');
+      A.buf = await loadSound();
+      A.loading = false;
+      if (!A.buf) { setSoundUi('No sound here'); return; }
+    }
+    A.on = true; setSoundUi(); audioStart(t);
+  }
+  $('sound').onclick = toggleSound;
+  setSoundUi();
+
+  // ── transport ──
+  let t = 0, playing = true, dragging = false, dirty = true;
+  const playIcon = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 0 0 1.5.86l10.5-6.5a1 1 0 0 0 0-1.72L9.5 4.64A1 1 0 0 0 8 5.5z"/></svg>';
+  const pauseIcon = $('play').innerHTML;
+  const setPlaying = (p) => {
+    playing = p;
+    $('play').innerHTML = p ? pauseIcon : playIcon;
+    $('play').setAttribute('aria-label', p ? 'Pause' : 'Play');
+    if (p) audioStart(t); else stopSrc();
+  };
+  $('play').onclick = () => setPlaying(!playing);
+  const seekTo = (x, restart) => { t = ((x % T) + T) % T; dirty = true; if (restart && playing) audioStart(t); };
+  const track = $('track');
+  const fromPointer = (e) => { const r = track.getBoundingClientRect(); return Math.min(0.9999, Math.max(0, (e.clientX - r.left) / r.width)) * T; };
+  track.addEventListener('pointerdown', (e) => { dragging = true; track.setPointerCapture(e.pointerId); stopSrc(); seekTo(fromPointer(e), false); });
+  track.addEventListener('pointermove', (e) => { if (dragging) seekTo(fromPointer(e), false); });
+  const endDrag = () => { if (!dragging) return; dragging = false; seekTo(t, true); };
+  track.addEventListener('pointerup', endDrag);
+  track.addEventListener('pointercancel', endDrag);
+  addEventListener('keydown', (e) => {
+    if (e.target.closest && e.target.closest('button, a')) return; // they handle their own keys
+    if (e.code === 'Space') { e.preventDefault(); setPlaying(!playing); }
+    else if (e.code === 'ArrowRight') { e.preventDefault(); seekTo(t + 1, true); }
+    else if (e.code === 'ArrowLeft') { e.preventDefault(); seekTo(t - 1, true); }
+    else if (e.code === 'KeyM') toggleSound();
+  });
+
+  // ── frame rate: measured live; the 3D resolution steps down to hold 30 fps or more ──
+  // frames are averaged over the last second or so (at least 4 of them); a gap over 2 s is a hidden tab
+  let scale = 1, lastChange = 0, lastUp = 0, frames = [], blockUp = false, shown = 0;
+  function govern(now, dtMs) {
+    if (dtMs > 2000) { frames = []; return; }
+    frames.push(dtMs);
+    let sum = frames.reduce((a, b) => a + b, 0);
+    while (frames.length > 4 && sum - frames[0] >= 1000) sum -= frames.shift();
+    if (frames.length < 4 || sum < 500) return;
+    const fps = 1000 * frames.length / sum;
+    if (now - shown > 400) { shown = now; $('fps').textContent = `${fps < 10 ? fps.toFixed(1) : Math.round(fps)} fps \u00b7 ${scale === 1 ? 'full res' : Math.round(scale * 100) + '% res'}`; }
+    if (fps < 32 && scale > 0.4 && now - lastChange > 1500) {
+      if (lastUp && now - lastUp < 8000) blockUp = true; // stepping up did not hold: stay down
+      scale = Math.max(0.4, +(scale * 0.8).toFixed(2)); window.__setScale(scale); lastChange = now; frames = [];
+    } else if (fps > 56 && scale < 1 && !blockUp && now - lastChange > 6000) {
+      scale = Math.min(1, +(scale / 0.8).toFixed(2)); window.__setScale(scale); lastChange = lastUp = now; frames = [];
+    }
+  }
+
+  // ── the loop ──
+  let prev = 0;
+  function loop(now) {
+    const dtMs = prev ? now - prev : 16.7; prev = now;
+    if (playing && !dragging) {
+      if (A.src) t = (((A.ctx.currentTime - A.t0 - lat()) % T) + T) % T;
+      else t = (t + Math.min(0.25, dtMs / 1000)) % T;
+      dirty = true;
+    }
+    if (dirty) { window.__render(t, Math.floor(t * 60)); dirty = false; }
+    const f = (t / T) * 100;
+    $('fill').style.width = f + '%'; $('knob').style.left = f + '%';
+    track.setAttribute('aria-valuenow', t.toFixed(1));
+    $('time').textContent = `${t.toFixed(1).padStart(4, '0')} / 40 s`;
+    if (playing) govern(now, dtMs);
+    requestAnimationFrame(loop);
+  }
+
+  // ── boot the engine with this page's size; it hands the clock to this loop ──
+  window.SENTINEL_LAUNCH = { w: W, h: H, external: true, scale: 1 };
+  import('./src/main.js').then(() => {
+    ready = true;
+    boot.hidden = true;
+    fit();
+    requestAnimationFrame(loop);
+  }).catch((err) => {
+    boot.querySelector('svg').hidden = true;
+    boot.querySelector('b').textContent = 'This browser could not start the 3D scene';
+    $('bootmsg').textContent = 'Sentinel needs WebGL 2. Try the latest Chrome, Edge or Safari, with hardware acceleration turned on. (' + String(err && err.message || err) + ')';
+  });
+}
+</script>

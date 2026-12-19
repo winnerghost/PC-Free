@@ -137,13 +137,18 @@ export class Overlay {
     this.dialTime = this.dial.querySelector('.dtime b');
 
     // live view phone
-    this.phone = el('div', 'phone', this.root, `<div class="scr"><img alt=""><div class="bar"><span class="livepill"><i></i>LIVE</span><span class="loc">${C.cards.live[0]}</span></div><div class="foot"><span>${C.cards.live[1]}</span><span class="sig"><i></i><i></i><i></i><i></i></span></div></div>`);
+    // the screen is a canvas: main.js renders the gate camera into it on every frame it is on screen
+    this.phone = el('div', 'phone', this.root, `<div class="scr"><canvas width="360" height="740"></canvas><div class="bar"><span class="livepill"><i></i>LIVE</span><span class="loc">${C.cards.live[0]}</span></div><div class="foot"><b class="ts"></b><span class="sig"><i></i><i></i><i></i><i></i></span></div></div>`);
     this.phone.style.width = L.phoneW + 'px';
     this.phone.style.fontSize = L.cardSize * 0.78 + 'px';
-    this.phoneImg = this.phone.querySelector('img');
+    this.liveCanvas = this.phone.querySelector('canvas');
+    this.liveCanvas.setAttribute('aria-label', `${C.cards.live[0]}, ${C.cards.live[1]}`);
+    this.phoneTs = this.phone.querySelector('.ts');
+    this.phoneDot = this.phone.querySelector('.livepill i');
   }
 
-  setLiveImage(url) { this.phoneImg.src = url; }
+  // first picture on the phone, before the live frames take over
+  setLiveImage(canvas) { this.liveCanvas.getContext('2d').drawImage(canvas, 0, 0, this.liveCanvas.width, this.liveCanvas.height); }
 
   anim(node, t, tin, tout, U, amp = 1, dur = 1.05) {
     const pIn = clamp((t - tin) / dur);
@@ -240,7 +245,12 @@ export class Overlay {
       Object.assign(this.dial.style, { visibility: 'visible', left: P.dial[0] + 'px', top: P.dial[1] + 'px', opacity: dA.toFixed(3), transform: `translate(-50%,-50%) scale(${lerp(0.9, 1, p).toFixed(4)})`, filter: dA < 0.99 ? `blur(${((1 - dA) * 10 * U).toFixed(2)}px)` : 'none' });
     } else this.dial.style.visibility = 'hidden';
 
-    // live-view phone
+    // live-view phone: the clock ticks every second and the LIVE dot pulses, both from t
     this.cardAnim(this.phone, t, C.phone[0], C.phone[1], P.phone, U);
+    if (t >= C.phone[0] - 0.05 && t <= C.phone[1] + 0.9) {
+      const sec = 14 + Math.floor(t - C.phone[0]);
+      this.phoneTs.textContent = `9:42:${String(sec).padStart(2, '0')} PM`;
+      this.phoneDot.style.opacity = (0.3 + 0.7 * (0.5 + 0.5 * Math.cos(t * Math.PI * 2))).toFixed(3);
+    }
   }
 }
